@@ -468,16 +468,25 @@ ${source}`;
         function renderImageGenCard(m) {
             const pending = m.pending && m.pending.kind === 'image' ? m.pending : null;
             const imgs = Array.isArray(m.imgs) ? m.imgs.filter(u => /^https?:/.test(String(u))).slice(0, 10) : [];
-            const gallery = imgs.length ? `<div class="ai-gen-grid ${imgs.length > 1 ? 'multi' : ''}">${imgs.map((u, i) => `<a class="ai-gen-item" href="${sanitizeHTML(u)}" onclick="event.preventDefault(); event.stopPropagation(); openImageModal('${sanitizeHTML(u)}')" aria-label="فتح الصورة ${i + 1}"><img class="is-loading" src="${sanitizeHTML(u)}" alt="${sanitizeHTML(String(m.caption || ('رسمة ناز ' + (i + 1))).slice(0, 120))}" loading="lazy" onload="this.classList.remove('is-loading'); this.classList.add('is-loaded')" onerror="this.classList.remove('is-loading'); this.classList.add('is-broken')"><span class="ai-gen-open"><i class="fas fa-up-right-from-square"></i></span></a>`).join('')}</div>` : '';
+            const imageSlides = imgs.map((u, i) => `<a class="ai-gen-item fisheye-card" data-slide-index="${i}" href="${sanitizeHTML(u)}" onclick="openAIGalleryImage(event,this)" aria-label="فتح الصورة ${i + 1} من ${imgs.length}" draggable="false"><span class="card-image-wrapper"><img class="is-loading" src="${sanitizeHTML(u)}" alt="${sanitizeHTML(String(m.caption || ('رسمة ناز ' + (i + 1))).slice(0, 120))}" loading="lazy" draggable="false" onload="this.classList.remove('is-loading'); this.classList.add('is-loaded')" onerror="this.classList.remove('is-loading'); this.classList.add('is-broken')"><span class="lens-sheen"></span></span></a>`).join('');
+            const gallery = imgs.length > 1
+                ? `<div class="ai-gen-grid ai-gen-carousel fisheye-slider-container" data-ai-gallery data-count="${imgs.length}" role="region" aria-label="معرض صور ناز" onpointerdown="beginAIFisheyeDrag(event,this)" onmouseenter="pauseAIFisheye(this)" onmouseleave="resumeAIFisheye(this)" onfocusin="pauseAIFisheye(this)" onfocusout="resumeAIFisheye(this)">
+                    <div class="fisheye-track ai-gen-fisheye-track">${imageSlides}</div>
+                    <div class="slider-nav-controls ai-fisheye-nav">
+                        <button class="ai-fisheye-arrow fisheye-btn-prev" type="button" aria-label="الصورة السابقة" onclick="changeAIFisheye(event,this,-1)"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
+                        <button class="ai-fisheye-arrow fisheye-btn-next" type="button" aria-label="الصورة التالية" onclick="changeAIFisheye(event,this,1)"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
+                    </div>
+                </div>`
+                : imgs.length ? `<div class="ai-gen-grid"><a class="ai-gen-item" href="${sanitizeHTML(imgs[0])}" onclick="openAIGalleryImage(event,this)" aria-label="فتح الصورة"><img class="is-loading" src="${sanitizeHTML(imgs[0])}" alt="${sanitizeHTML(String(m.caption || 'رسمة ناز').slice(0, 120))}" loading="lazy" draggable="false" onload="this.classList.remove('is-loading'); this.classList.add('is-loaded')" onerror="this.classList.remove('is-loading'); this.classList.add('is-broken')"><span class="ai-gen-open"><i class="fas fa-up-right-from-square"></i></span></a></div>` : '';
             if (pending) {
                 const started = Number(pending.started || 0);
                 const stale = started && Date.now() - started > 600000;
                 const expected = Math.max(1, Math.min(10, Number(pending.count) || 1));
                 const completed = Math.min(expected, Math.max(imgs.length, Number(pending.completed) || 0));
                 if (stale) {
-                    return `<div class="ai-gen-card is-stale"><div class="ai-gen-stale"><i class="fas fa-triangle-exclamation"></i> ${imgs.length ? `توقف التوليد بعد ${imgs.length} من ${expected} صور؛ هاي النتائج اللي اكتملت.` : 'انقطعت عملية الرسم — اطلبها مرة ثانية.'}</div><div class="ai-gen-prompt">${sanitizeHTML(String(pending.prompt || '').slice(0, 120))}</div>${gallery}</div>`;
+                    return `<div class="ai-gen-card is-stale ${imgs.length > 1 ? 'ai-gen-card-fisheye' : ''}"><div class="ai-gen-stale"><i class="fas fa-triangle-exclamation"></i> ${imgs.length ? `توقف التوليد بعد ${imgs.length} من ${expected} صور؛ هاي النتائج اللي اكتملت.` : 'انقطعت عملية الرسم — اطلبها مرة ثانية.'}</div><div class="ai-gen-prompt">${sanitizeHTML(String(pending.prompt || '').slice(0, 120))}</div>${gallery}</div>`;
                 }
-                return `<div class="ai-gen-card is-painting">
+                return `<div class="ai-gen-card is-painting ${imgs.length > 1 ? 'ai-gen-card-fisheye' : ''}">
                 <div class="ai-gen-canvas">
                     <span class="ai-gen-blob b1"></span><span class="ai-gen-blob b2"></span><span class="ai-gen-blob b3"></span>
                     <span class="ai-gen-sheen"></span>
@@ -491,7 +500,7 @@ ${source}`;
             </div>`;
             }
             if (!imgs.length) return '';
-            return `<div class="ai-gen-card">${gallery}</div>`;
+            return `<div class="ai-gen-card ${imgs.length > 1 ? 'ai-gen-card-fisheye' : ''}">${gallery}</div>`;
         }
         function renderEmbedCard(embed) {
             const data = embed || {};
@@ -1923,6 +1932,8 @@ ${source}`;
                         ${renderReactions(child.key, m.reactions)}
                     `;
                     flow.appendChild(div);
+                    const nazFisheyeGallery = div.querySelector('[data-ai-gallery]');
+                    if (nazFisheyeGallery && typeof window.initAIFisheyeGallery === 'function') window.initAIFisheyeGallery(nazFisheyeGallery);
 
                     // تفاعلات خفيفة بلا استدعاء نموذج لكل رسالة؛ المنشن والرد على ناز يفرضان ريأكشن ورداً نصياً.
                     if (!isInitialLoad && !processedAiMsgs.has(child.key) && m.uid !== 'naz_ai') {
@@ -4592,6 +4603,273 @@ ${memoryContext ? `ذاكرة المحادثة: استخدمي منها فقط �
         });
 
         let currentModalImageUrl = '';
+        const aiFisheyeInstances = new Set();
+        let aiFisheyeObserver = null;
+        let activeAIFisheyeDrag = null;
+
+        function clearAIFisheyeAuto(state) {
+            if (state && state.autoTimer) clearTimeout(state.autoTimer);
+            if (state) state.autoTimer = 0;
+        }
+        function scheduleAIFisheyeAuto(state, delay = 3600) {
+            clearAIFisheyeAuto(state);
+            if (!state || !state.running || state.hovered || state.dragging || document.hidden) return;
+            state.autoTimer = setTimeout(() => {
+                state.autoTimer = 0;
+                if (!state.running || state.hovered || state.dragging || document.hidden) return;
+                state.targetIndex += 1;
+                scheduleAIFisheyeAuto(state, 3600);
+            }, delay);
+        }
+        function updateAIFisheyeSize(state) {
+            const { gallery, cards } = state;
+            const width = Math.max(1, gallery.clientWidth || gallery.getBoundingClientRect().width);
+            const screenWidth = window.innerWidth || width;
+            let cardWidth, spacing, fadeStart, fadeEnd, trackHeight;
+            if (screenWidth < 768) {
+                cardWidth = Math.min(96, Math.max(82, Math.round(width * .235)));
+                spacing = cardWidth * 1.18;
+                fadeStart = 1.65; fadeEnd = 2.55; trackHeight = 226;
+            } else if (screenWidth < 1200) {
+                cardWidth = Math.min(150, Math.max(96, Math.round(width * .195)));
+                spacing = cardWidth * 1.24;
+                fadeStart = 2.1; fadeEnd = 4.1; trackHeight = 285;
+            } else {
+                cardWidth = Math.min(180, Math.max(96, Math.round(width * .142)));
+                spacing = cardWidth * 1.28;
+                fadeStart = 2.1; fadeEnd = 4.1; trackHeight = 310;
+            }
+            state.width = width;
+            state.cardWidth = cardWidth;
+            state.spacing = spacing;
+            state.fadeStart = fadeStart;
+            state.fadeEnd = fadeEnd;
+            const track = gallery.querySelector('.fisheye-track');
+            if (track) track.style.height = `${trackHeight}px`;
+            cards.forEach(card => {
+                card.style.width = `${cardWidth}px`;
+                card.style.height = `${Math.round(cardWidth * 4 / 3)}px`;
+                card.style.marginLeft = `${-cardWidth / 2}px`;
+                card.style.marginTop = `${-Math.round(cardWidth * 2 / 3)}px`;
+            });
+        }
+        function renderAIFisheye(state) {
+            if (!state.gallery.isConnected) {
+                stopAIFisheye(state);
+                if (aiFisheyeObserver) aiFisheyeObserver.unobserve(state.gallery);
+                aiFisheyeInstances.delete(state);
+                return;
+            }
+            const { gallery, cards } = state;
+            const count = cards.length;
+            if (!count) return;
+            const virtualTarget = state.targetIndex - (state.dragging ? state.dragDeltaX / state.spacing : 0);
+            const delta = virtualTarget - state.currentIndex;
+            state.currentIndex += delta * (state.dragging ? .26 : .088);
+            if (!state.dragging && Math.abs(state.targetIndex - state.currentIndex) < .001) state.currentIndex = state.targetIndex;
+            const effectiveIndex = state.currentIndex;
+            gallery.dataset.activeIndex = String(((Math.round(effectiveIndex) % count) + count) % count);
+            cards.forEach((card, index) => {
+                let relative = ((index - effectiveIndex + count / 2) % count + count) % count - count / 2;
+                if (count % 2 === 0 && Math.abs(relative) === count / 2) relative = count / 2;
+                const absolute = Math.abs(relative);
+                const x = relative * state.spacing;
+                const normalizedDistance = Math.min(1.2, Math.abs(x) / Math.max(1, state.width * .5 * .95));
+                const distortion = normalizedDistance * normalizedDistance;
+                const sign = relative >= 0 ? 1 : -1;
+                const rotateY = -sign * normalizedDistance * 20;
+                const skewY = -sign * distortion * 4.5;
+                const z = Math.pow(normalizedDistance, 1.3) * 50;
+                const scaleX = 1 + distortion * .24;
+                const scaleY = 1 + distortion * .16;
+                const fadeProgress = Math.max(0, Math.min(1, (absolute - state.fadeStart) / (state.fadeEnd - state.fadeStart)));
+                const opacity = absolute <= state.fadeStart ? 1 : 1 - fadeProgress * fadeProgress * (3 - 2 * fadeProgress);
+                card.style.opacity = String(opacity);
+                card.style.visibility = opacity < .015 ? 'hidden' : 'visible';
+                card.style.pointerEvents = opacity < .12 ? 'none' : 'auto';
+                card.style.zIndex = String(100 - Math.round(absolute * 10));
+                card.style.transformOrigin = '50% 50%';
+                card.style.transform = `translate3d(${x.toFixed(2)}px,0px,${z.toFixed(2)}px) rotateY(${rotateY.toFixed(2)}deg) skewY(${skewY.toFixed(2)}deg) scale(${scaleX.toFixed(3)},${scaleY.toFixed(3)})`;
+                const isCenter = absolute < .35;
+                card.dataset.center = isCenter ? 'true' : 'false';
+                if (isCenter) card.setAttribute('aria-current', 'true');
+                else card.removeAttribute('aria-current');
+                const image = card.querySelector('img');
+                if (image) {
+                    const filterLevel = Math.min(10, Math.max(0, Math.round(distortion * 10)));
+                    image.style.filter = filterLevel ? `url(#reza-ai-fisheye-filter-${filterLevel})` : 'none';
+                    image.style.transform = `scale(${filterLevel ? 1.05 + distortion * .16 : 1.02})`;
+                }
+            });
+            state.raf = requestAnimationFrame(() => renderAIFisheye(state));
+        }
+        function startAIFisheye(state) {
+            if (!state || state.running || !state.gallery.isConnected || document.hidden) return;
+            state.running = true;
+            state.raf = requestAnimationFrame(() => renderAIFisheye(state));
+            scheduleAIFisheyeAuto(state, 3600);
+        }
+        function stopAIFisheye(state) {
+            if (!state) return;
+            state.running = false;
+            clearAIFisheyeAuto(state);
+            if (state.raf) cancelAnimationFrame(state.raf);
+            state.raf = 0;
+        }
+        function ensureAIFisheyeDisplacementFilters() {
+            if (document.getElementById('reza-ai-fisheye-filters')) return;
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = 256; canvas.height = 341;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                const pixels = ctx.createImageData(canvas.width, canvas.height);
+                const data = pixels.data;
+                const cx = canvas.width / 2, cy = canvas.height / 2;
+                for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+                    const nx = (x - cx) / cx, ny = (y - cy) / cy;
+                    const factor = (nx * nx + ny * ny) * 1.8;
+                    const offset = (y * canvas.width + x) * 4;
+                    data[offset] = Math.min(255, Math.max(0, Math.round(128 - nx * factor * 140)));
+                    data[offset + 1] = Math.min(255, Math.max(0, Math.round(128 - ny * factor * 140)));
+                    data[offset + 2] = 128; data[offset + 3] = 255;
+                }
+                ctx.putImageData(pixels, 0, 0);
+                const mapUrl = canvas.toDataURL('image/png');
+                const ns = 'http://www.w3.org/2000/svg';
+                const svg = document.createElementNS(ns, 'svg');
+                svg.id = 'reza-ai-fisheye-filters';
+                svg.setAttribute('style', 'position:absolute;width:0;height:0;pointer-events:none;overflow:hidden');
+                const defs = document.createElementNS(ns, 'defs');
+                for (let i = 0; i <= 10; i++) {
+                    const filter = document.createElementNS(ns, 'filter');
+                    filter.id = `reza-ai-fisheye-filter-${i}`;
+                    filter.setAttribute('x', '-25%'); filter.setAttribute('y', '-25%');
+                    filter.setAttribute('width', '150%'); filter.setAttribute('height', '150%');
+                    const image = document.createElementNS(ns, 'feImage');
+                    image.setAttribute('href', mapUrl); image.setAttributeNS('http://www.w3.org/1999/xlink', 'href', mapUrl);
+                    image.setAttribute('result', 'distortMap'); image.setAttribute('x', '0'); image.setAttribute('y', '0');
+                    image.setAttribute('width', '100%'); image.setAttribute('height', '100%'); image.setAttribute('preserveAspectRatio', 'none');
+                    const displacement = document.createElementNS(ns, 'feDisplacementMap');
+                    displacement.setAttribute('in', 'SourceGraphic'); displacement.setAttribute('in2', 'distortMap');
+                    displacement.setAttribute('scale', String(i * 5.2)); displacement.setAttribute('xChannelSelector', 'R'); displacement.setAttribute('yChannelSelector', 'G');
+                    filter.append(image, displacement); defs.appendChild(filter);
+                }
+                svg.appendChild(defs); document.body.appendChild(svg);
+            } catch (error) { console.warn('NAZ fisheye image filter unavailable:', error); }
+        }
+        window.initAIFisheyeGallery = gallery => {
+            if (!gallery || gallery.dataset.fisheyeReady === 'true') return;
+            const cards = Array.from(gallery.querySelectorAll('.fisheye-card'));
+            if (cards.length < 2) return;
+            ensureAIFisheyeDisplacementFilters();
+            gallery.dataset.fisheyeReady = 'true';
+            const state = { gallery, cards, currentIndex: 0, targetIndex: 0, dragDeltaX: 0, dragging: false, hovered: false, running: false, raf: 0, autoTimer: 0, width: 1, spacing: 100 };
+            gallery._aiFisheye = state;
+            aiFisheyeInstances.add(state);
+            updateAIFisheyeSize(state);
+            if ('ResizeObserver' in window) {
+                state.resizeObserver = new ResizeObserver(() => updateAIFisheyeSize(state));
+                state.resizeObserver.observe(gallery);
+            }
+            if ('IntersectionObserver' in window) {
+                if (!aiFisheyeObserver) {
+                    aiFisheyeObserver = new IntersectionObserver(entries => entries.forEach(entry => {
+                        const current = entry.target._aiFisheye;
+                        if (!current) return;
+                        if (!entry.target.isConnected) {
+                            stopAIFisheye(current);
+                            aiFisheyeObserver.unobserve(entry.target);
+                            aiFisheyeInstances.delete(current);
+                        } else if (entry.isIntersecting) startAIFisheye(current);
+                        else stopAIFisheye(current);
+                    }), { threshold: .08 });
+                }
+                aiFisheyeObserver.observe(gallery);
+            } else startAIFisheye(state);
+        };
+        window.changeAIFisheye = (event, button, direction) => {
+            event.preventDefault(); event.stopPropagation();
+            const gallery = button.closest('[data-ai-gallery]');
+            const state = gallery && gallery._aiFisheye;
+            if (!state || Number(gallery.dataset.suppressClickUntil || 0) > Date.now()) return;
+            state.targetIndex += direction;
+            scheduleAIFisheyeAuto(state, 4200);
+        };
+        window.pauseAIFisheye = gallery => {
+            const state = gallery && gallery._aiFisheye;
+            if (!state) return;
+            state.hovered = true;
+            clearAIFisheyeAuto(state);
+        };
+        window.resumeAIFisheye = (gallery, event) => {
+            const state = gallery && gallery._aiFisheye;
+            if (!state) return;
+            if (event && event.relatedTarget && gallery.contains(event.relatedTarget)) return;
+            state.hovered = false;
+            scheduleAIFisheyeAuto(state, 3000);
+        };
+        window.beginAIFisheyeDrag = (event, gallery) => {
+            event.stopPropagation();
+            if (event.target.closest('.ai-fisheye-arrow') || (event.button !== undefined && event.button !== 0)) return;
+            const state = gallery && gallery._aiFisheye;
+            if (!state) return;
+            clearAIFisheyeAuto(state);
+            state.dragging = true;
+            state.dragDeltaX = 0;
+            gallery.classList.add('is-dragging');
+            activeAIFisheyeDrag = { gallery, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastTime: performance.now(), velocity: 0, moved: false };
+        };
+        window.addEventListener('pointermove', event => {
+            const drag = activeAIFisheyeDrag;
+            if (!drag || (drag.pointerId !== undefined && event.pointerId !== drag.pointerId)) return;
+            const state = drag.gallery._aiFisheye;
+            if (!state) return;
+            const dx = event.clientX - drag.startX;
+            if (Math.abs(dx) > 5) drag.moved = true;
+            const now = performance.now();
+            const elapsed = Math.max(1, now - drag.lastTime);
+            drag.velocity = (event.clientX - drag.lastX) / elapsed;
+            drag.lastX = event.clientX;
+            drag.lastTime = now;
+            state.dragDeltaX = dx;
+        }, { passive: true });
+        function finishAIFisheyeDrag(event) {
+            const drag = activeAIFisheyeDrag;
+            if (!drag || (drag.pointerId !== undefined && event.pointerId !== drag.pointerId)) return;
+            activeAIFisheyeDrag = null;
+            const { gallery } = drag;
+            const state = gallery._aiFisheye;
+            if (!state) return;
+            const dx = event.clientX - drag.startX;
+            const dy = event.clientY - drag.startY;
+            const horizontal = drag.moved && Math.abs(dx) >= Math.abs(dy) * 1.15;
+            state.dragging = false;
+            state.dragDeltaX = 0;
+            gallery.classList.remove('is-dragging');
+            if (horizontal) {
+                const projected = dx + drag.velocity * 140;
+                let step = Math.round(-projected / Math.max(1, state.spacing));
+                if (!step && Math.abs(dx) > 22) step = dx < 0 ? 1 : -1;
+                state.targetIndex += step;
+                gallery.dataset.suppressClickUntil = String(Date.now() + 550);
+            }
+            scheduleAIFisheyeAuto(state, 4200);
+        }
+        window.addEventListener('pointerup', finishAIFisheyeDrag, { passive: true });
+        window.addEventListener('pointercancel', finishAIFisheyeDrag, { passive: true });
+        window.addEventListener('resize', () => aiFisheyeInstances.forEach(updateAIFisheyeSize), { passive: true });
+        document.addEventListener('visibilitychange', () => aiFisheyeInstances.forEach(state => {
+            if (document.hidden) stopAIFisheye(state);
+            else if (state.gallery.getBoundingClientRect().bottom > 0 && state.gallery.getBoundingClientRect().top < window.innerHeight) startAIFisheye(state);
+        }));
+        window.openAIGalleryImage = (event, link) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const gallery = link.closest('[data-ai-gallery]');
+            if (gallery && Number(gallery.dataset.suppressClickUntil || 0) > Date.now()) return;
+            window.openImageModal(link.href);
+        };
         window.openImageModal = (src) => {
             const safeSrc = sanitizeURL(src);
             if (!safeSrc) return;

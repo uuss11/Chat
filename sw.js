@@ -1,9 +1,9 @@
-const CACHE_NAME = 'reza-chat-shell-v18';
+const CACHE_NAME = 'reza-chat-shell-v19';
 const SHELL = [
   './',
   './index.html',
-  './style.css?v=50',
-  './script.js?v=83',
+  './style.css?v=51',
+  './script.js?v=84',
   './naz-tools.js?v=43',
   './manifest.webmanifest',
   './pwa-icon.svg',
