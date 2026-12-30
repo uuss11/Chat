@@ -7,6 +7,24 @@ if (new URLSearchParams(location.search).has('debug')) {
         import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-analytics.js";
         import { getDatabase, ref, set, get, push, onValue, query, limitToLast, remove, update, runTransaction, serverTimestamp, onDisconnect } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
         import { TOOL_KINDS, renderToolCard, applyToolAction, parseToolResponse, isToolRequest, buildToolPrompt, isImageRequest, buildImageQueryPrompt, detectRequestKind, buildMediaQueryPrompt, parseMediaPlan, wantsMultipleResults, buildFilePrompt, parseFileResponse, mountToolTimers, clearToolTimers, mountToolCanvases, clearToolCanvases } from './naz-tools.js?v=43';
+        import {
+            BUILTIN_THEMES,
+            DEFAULT_OCCASION_SCHEDULE,
+            GLOBAL_THEME_DB_PATH,
+            PERSONAL_THEME_KEY,
+            getThemeMeta,
+            normalizeGlobalThemeConfig,
+            normalizeSchedule,
+            createDefaultGlobalThemeConfig,
+            readCachedGlobalThemeConfig,
+            writeCachedGlobalThemeConfig,
+            resolveActiveTheme,
+            getGlobalStatusSummary,
+            formatOccasionRange,
+            formatOccasionDate,
+            isValidMonthDay,
+            msUntilNextBaghdadMidnight
+        } from './theme-engine.js?v=1';
 
         const syncVisualViewport = () => {
             const height = window.visualViewport?.height || window.innerHeight;
@@ -885,23 +903,12 @@ ${source}`;
         let userInteractedWithFlow = false;
         let initialPinDone = false;
         let currentTheme = 'calm';
+        let personalThemeId = (() => { try { return localStorage.getItem(PERSONAL_THEME_KEY) || ''; } catch { return ''; } })();
+        let globalThemeConfig = readCachedGlobalThemeConfig();
+        let previewThemeId = null;
+        let globalThemeUnsubscribe = null;
+        let occasionRolloverTimer = null;
         let customThemes = {};
-        const BUILTIN_THEMES = [
-            { id: 'calm', name: 'هادئ', primary: '#88b9ad', secondary: '#263c3b' },
-            { id: 'light', name: 'فاتح', primary: '#f5f7f4', secondary: '#8bb4a8' },
-            { id: 'ocean', name: 'أوشن', primary: '#00d4ff', secondary: '#7b2cbf' },
-            { id: 'purple', name: 'بنفسجي', primary: '#e0aaff', secondary: '#7b2cbf' },
-            { id: 'sunset', name: 'غروب', primary: '#ff9e00', secondary: '#ff006e' },
-            { id: 'emerald', name: 'زمرد', primary: '#00f5d4', secondary: '#00bbf9' },
-            { id: 'rose', name: 'وردي', primary: '#ff99ac', secondary: '#ff5c8d' },
-            { id: 'gold', name: 'ذهبي', primary: '#ffd700', secondary: '#b8860b' },
-            { id: 'midnight', name: 'منتصف الليل', primary: '#818cf8', secondary: '#4338ca' },
-            { id: 'cherry', name: 'كرزي', primary: '#fb7185', secondary: '#be123c' },
-            { id: 'arctic', name: 'جليدي', primary: '#67e8f9', secondary: '#06b6d4' },
-            { id: 'lavender', name: 'لافندر', primary: '#d8b4fe', secondary: '#a855f7' },
-            { id: 'neon', name: 'نيون', primary: '#4ade80', secondary: '#f43f5e' },
-            { id: 'coffee', name: 'قهوة', primary: '#d4a574', secondary: '#92400e' }
-        ];
         let onlineUsers = new Set();
         let pinnedMessageId = null;
         let joinTime = Date.now();
@@ -1011,6 +1018,7 @@ ${source}`;
                     console.info('Firebase Analytics unavailable; chat continues without analytics:', analyticsError?.message || analyticsError);
                 }
                 isFirebaseReady = true;
+                subscribeGlobalThemeConfig();
                 console.log('✅ Firebase initialized successfully');
                 return true;
             } catch (error) {
@@ -1076,7 +1084,15 @@ ${source}`;
 
         document.querySelectorAll('.theme-option').forEach(option => {
             option.addEventListener('click', () => {
-                applyTheme(option.dataset.theme, true);
+                const targetId = option.dataset.theme;
+                const resolved = resolveActiveTheme({ globalConfig: globalThemeConfig, personalThemeId, customThemes });
+                if (resolved.isGlobalLocked && !isOwnerSession()) {
+                    showNotification('الثيم الحالي مثبت عالمياً من قبل المالك؛ تم حفظ تفضيلك الشخصي.');
+                    personalThemeId = targetId;
+                    try { localStorage.setItem(PERSONAL_THEME_KEY, targetId); } catch {}
+                    return;
+                }
+                applyTheme(targetId, true);
             });
             option.addEventListener('keydown', event => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -1086,15 +1102,6 @@ ${source}`;
             });
         });
 
-        try {
-            const savedTheme = localStorage.getItem('chat-theme');
-            if (BUILTIN_THEMES.some(theme => theme.id === savedTheme)) {
-                currentTheme = savedTheme;
-                document.body.setAttribute('data-theme', savedTheme);
-                document.querySelectorAll('.theme-option').forEach(o => o.classList.toggle('active', o.dataset.theme === savedTheme));
-            }
-        } catch {}
-
         const CUSTOM_THEME_VARS = ['--primary', '--primary-glow', '--secondary', '--accent', '--bg-gradient-1', '--bg-gradient-2', '--bg-gradient-3', '--text-primary', '--text-secondary', '--text-muted', '--glass-bg', '--glass-border'];
         function hexRgba(hex, alpha) {
             const value = String(hex || '').replace('#', '');
@@ -1102,10 +1109,85 @@ ${source}`;
             const num = parseInt(value, 16);
             return `rgba(${num >> 16},${(num >> 8) & 255},${num & 255},${alpha})`;
         }
-        function applyTheme(themeId, persist = false) {
+
+        function updateThemeMetaColor(themeId) {
+            const meta = document.querySelector('meta[name="theme-color"]');
+            if (!meta) return;
+            const info = getThemeMeta(themeId);
+            const custom = customThemes[themeId]?.palette;
+            meta.setAttribute('content', info?.metaColor || custom?.background1 || '#0e1516');
+        }
+
+        function updateOccasionBanners(resolution) {
+            const authPill = document.getElementById('auth-occasion-pill');
+            const authIcon = document.getElementById('auth-occasion-icon');
+            const authText = document.getElementById('auth-occasion-text');
+            const appBanner = document.getElementById('global-theme-banner');
+            const appIcon = document.getElementById('global-theme-banner-icon');
+            const appText = document.getElementById('global-theme-banner-text');
+            const appPill = document.getElementById('global-theme-banner-pill');
+
+            const isManual = resolution.source === 'manual-override';
+            const isOccasion = resolution.source === 'occasion' || resolution.source === 'seasonal';
+            const show = isManual || isOccasion;
+            const themeInfo = getThemeMeta(resolution.themeId);
+            const themeLabel = getThemeName(resolution.themeId);
+
+            if (authPill && authText && authIcon) {
+                authPill.classList.toggle('is-visible', show);
+                if (show) {
+                    authIcon.className = `fas ${isManual ? 'fa-crown' : (themeInfo?.icon || 'fa-sparkles')}`;
+                    authText.textContent = isManual
+                        ? `الثيم العام النشط: ${themeLabel}`
+                        : `مناسبة نشطة: ${resolution.occasion?.label || themeLabel}`;
+                }
+            }
+            if (appBanner && appText && appPill && appIcon) {
+                appBanner.classList.toggle('is-visible', show);
+                if (show) {
+                    appIcon.className = `fas ${isManual ? 'fa-crown' : (themeInfo?.icon || 'fa-sparkles')}`;
+                    appText.textContent = isManual
+                        ? `الثيم العام: ${themeLabel}`
+                        : `${resolution.occasion?.label || themeLabel}`;
+                    appPill.textContent = isManual
+                        ? 'مُثبّت من المالك'
+                        : formatOccasionRange(resolution.occasion);
+                }
+            }
+        }
+
+        function scheduleBaghdadMidnightRollover() {
+            if (occasionRolloverTimer) clearTimeout(occasionRolloverTimer);
+            const delay = msUntilNextBaghdadMidnight();
+            occasionRolloverTimer = setTimeout(() => {
+                syncResolvedTheme({ silent: true });
+                scheduleBaghdadMidnightRollover();
+            }, delay);
+        }
+
+        function syncResolvedTheme({ silent = false } = {}) {
+            if (previewThemeId) {
+                applyThemeVisualOnly(previewThemeId);
+                return;
+            }
+            const resolution = resolveActiveTheme({
+                globalConfig: globalThemeConfig,
+                personalThemeId: me?.theme || personalThemeId,
+                customThemes
+            });
+            const changed = resolution.themeId !== currentTheme;
+            applyThemeVisualOnly(resolution.themeId);
+            updateOccasionBanners(resolution);
+            renderThemePicker();
+            if (!silent && changed && (resolution.source === 'manual-override' || resolution.source === 'occasion' || resolution.source === 'seasonal')) {
+                showNotification(`تم تحديث الثيم العام إلى: ${getThemeName(resolution.themeId)}`);
+            }
+        }
+
+        function applyThemeVisualOnly(themeId) {
             const id = String(themeId || 'calm');
             const custom = customThemes[id];
-            if (!BUILTIN_THEMES.some(theme => theme.id === id) && !custom) return false;
+            if (!getThemeMeta(id) && !custom) return false;
             currentTheme = id;
             CUSTOM_THEME_VARS.forEach(variable => document.body.style.removeProperty(variable));
             document.body.setAttribute('data-theme', id);
@@ -1124,41 +1206,151 @@ ${source}`;
                 document.body.style.setProperty('--glass-bg', hexRgba(p.glass, .12));
                 document.body.style.setProperty('--glass-border', hexRgba(p.glass, .28));
             }
+            updateThemeMetaColor(id);
             document.querySelectorAll('.theme-option').forEach(option => option.classList.toggle('active', option.dataset.theme === id));
-            try { localStorage.setItem('chat-theme', id); } catch {}
-            if (persist && me?.user) {
-                me.theme = id;
-                update(ref(db, `users/${me.user}`), { theme: id }).catch(error => console.warn('Theme preference save failed:', error));
-            }
             return true;
         }
+
+        function subscribeGlobalThemeConfig() {
+            if (!db || globalThemeUnsubscribe) return;
+            try {
+                globalThemeUnsubscribe = onValue(ref(db, GLOBAL_THEME_DB_PATH), snap => {
+                    const val = snap.exists() ? snap.val() : null;
+                    globalThemeConfig = val ? normalizeGlobalThemeConfig(val) : createDefaultGlobalThemeConfig();
+                    writeCachedGlobalThemeConfig(globalThemeConfig);
+                    syncResolvedTheme({ silent: false });
+                    if (document.getElementById('modal-global-theme')?.style.display === 'flex') {
+                        renderGlobalThemeModal();
+                    }
+                }, error => {
+                    console.warn('Global theme config unavailable; using cached/scheduled defaults:', error?.message || error);
+                    syncResolvedTheme({ silent: true });
+                });
+            } catch (error) {
+                console.warn('Global theme listener setup failed:', error?.message || error);
+            }
+            scheduleBaghdadMidnightRollover();
+        }
+
+        // Initial sync runs right after getThemeName and theme picker helpers are declared below.
+
+        function applyTheme(themeId, persist = false) {
+            const id = String(themeId || 'calm');
+            const custom = customThemes[id];
+            if (!BUILTIN_THEMES.some(theme => theme.id === id) && !custom) return false;
+
+            if (persist) {
+                personalThemeId = id;
+                try { localStorage.setItem(PERSONAL_THEME_KEY, id); } catch {}
+                if (me?.user) {
+                    me.theme = id;
+                    update(ref(db, `users/${me.user}`), { theme: id }).catch(error => console.warn('Theme preference save failed:', error));
+                }
+            }
+
+            const resolution = resolveActiveTheme({
+                globalConfig: globalThemeConfig,
+                personalThemeId: id,
+                customThemes
+            });
+            if (persist && (resolution.source === 'manual-override' || resolution.source === 'occasion' || resolution.source === 'seasonal')) {
+                // Keep personal preference safely saved while displaying active global/occasion theme
+                applyThemeVisualOnly(id);
+                document.querySelectorAll('.theme-option').forEach(option => option.classList.toggle('active', option.dataset.theme === id));
+                return true;
+            }
+            return applyThemeVisualOnly(id);
+        }
+
+        function createThemePickerTile(theme, { resolution, savedPersonal }) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            const isGlobalActive = (resolution.source === 'manual-override' || resolution.source === 'occasion' || resolution.source === 'seasonal') && resolution.themeId === theme.id;
+            const isPersonal = savedPersonal === theme.id;
+            button.className = `theme-picker-tile${theme.id === currentTheme ? ' is-active' : ''}${isGlobalActive ? ' is-global-active' : isPersonal ? ' is-personal' : ''}`;
+            button.dataset.themeId = theme.id;
+
+            const swatch = document.createElement('span');
+            swatch.className = 'theme-picker-swatch';
+            const palette = theme.palette || theme;
+            if (theme.id === 'iraqi') {
+                swatch.style.background = 'linear-gradient(135deg, #ce1126 0%, #f5f5f5 48%, #007a3d 100%)';
+            } else {
+                swatch.style.background = `linear-gradient(135deg, ${palette.primary}, ${palette.secondary})`;
+            }
+
+            const info = document.createElement('span');
+            info.className = 'theme-picker-info';
+            const name = document.createElement('span');
+            name.className = 'theme-picker-name';
+            name.textContent = theme.name;
+            const desc = document.createElement('span');
+            desc.className = 'theme-picker-desc';
+            desc.textContent = theme.description || 'ثيم مخصص للدردشة.';
+            info.append(name, desc);
+
+            button.append(swatch, info);
+            button.addEventListener('click', () => {
+                if (previewThemeId) {
+                    previewThemeLocal(theme.id);
+                    return;
+                }
+                if (applyTheme(theme.id, true)) {
+                    closeThemePicker();
+                    const note = isGlobalActive
+                        ? `تم حفظ «${theme.name}» كاختيار شخصي (الثيم العام النشط حالياً مفعّل).`
+                        : `تم اختيار ثيم ${theme.name}`;
+                    showNotification(note);
+                }
+            });
+            return button;
+        }
+
         function renderThemePicker() {
             const list = document.getElementById('theme-picker-list');
             if (!list) return;
             list.replaceChildren();
-            const themes = [...BUILTIN_THEMES, ...Object.values(customThemes).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'))];
-            themes.forEach(theme => {
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = `theme-picker-tile${theme.id === currentTheme ? ' is-active' : ''}`;
-                button.dataset.themeId = theme.id;
-                const swatch = document.createElement('span');
-                swatch.className = 'theme-picker-swatch';
-                const palette = theme.palette || theme;
-                swatch.style.background = `linear-gradient(135deg, ${palette.primary}, ${palette.secondary})`;
-                const name = document.createElement('span');
-                name.className = 'theme-picker-name';
-                name.textContent = theme.name;
-                button.append(swatch, name);
-                button.addEventListener('click', () => {
-                    if (applyTheme(theme.id, true)) {
-                        closeThemePicker();
-                        showNotification(`تم اختيار ثيم ${theme.name}`);
-                    }
-                });
-                list.appendChild(button);
+
+            const savedPersonal = me?.theme || personalThemeId || '';
+            const resolution = resolveActiveTheme({ globalConfig: globalThemeConfig, personalThemeId: savedPersonal, customThemes });
+
+            const statusBox = document.getElementById('theme-picker-status');
+            if (statusBox) {
+                const isGlobal = resolution.source === 'manual-override' || resolution.source === 'occasion' || resolution.source === 'seasonal';
+                statusBox.hidden = !isGlobal && !savedPersonal;
+                if (isGlobal) {
+                    const reason = resolution.source === 'manual-override'
+                        ? 'مُثبّت عالمياً من المالك'
+                        : `مناسبة مجدولة (${formatOccasionRange(resolution.occasion)})`;
+                    statusBox.innerHTML = `<i class="fas fa-circle-info"></i><span>الثيم العام النشط الآن: <strong>${sanitizeHTML(getThemeName(resolution.themeId))}</strong> — ${sanitizeHTML(reason)}. اختيارك الشخصي (${sanitizeHTML(getThemeName(savedPersonal || 'calm'))}) محفوظ تلقائياً.</span>`;
+                } else if (savedPersonal) {
+                    statusBox.innerHTML = `<i class="fas fa-check-circle"></i><span>اختيارك الشخصي الحالي: <strong>${sanitizeHTML(getThemeName(savedPersonal))}</strong>.</span>`;
+                }
+            }
+
+            const categories = [
+                { key: 'standard', title: 'الثيمات الأساسية', icon: 'fa-palette', items: BUILTIN_THEMES.filter(t => t.category === 'standard') },
+                { key: 'occasion', title: 'ثيمات المناسبات الخاصة', icon: 'fa-star', items: BUILTIN_THEMES.filter(t => t.category === 'occasion') },
+                { key: 'seasonal', title: 'الثيمات الموسمية', icon: 'fa-leaf', items: BUILTIN_THEMES.filter(t => t.category === 'seasonal') }
+            ];
+            const customList = Object.values(customThemes).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+            if (customList.length) {
+                categories.push({ key: 'custom', title: 'ثيمات مخصصة (NAZ)', icon: 'fa-wand-magic-sparkles', items: customList });
+            }
+
+            categories.forEach(cat => {
+                const section = document.createElement('section');
+                const heading = document.createElement('div');
+                heading.className = 'theme-category-title';
+                heading.innerHTML = `<i class="fas ${cat.icon}"></i><span>${cat.title}</span><span class="theme-category-count">${cat.items.length}</span>`;
+                const grid = document.createElement('div');
+                grid.className = 'theme-picker-grid';
+                cat.items.forEach(theme => grid.appendChild(createThemePickerTile(theme, { resolution, savedPersonal })));
+                section.append(heading, grid);
+                list.appendChild(section);
             });
         }
+
         window.openThemePicker = () => {
             renderThemePicker();
             const modal = document.getElementById('theme-picker-modal');
@@ -1166,7 +1358,210 @@ ${source}`;
         };
         window.closeThemePicker = () => { const modal = document.getElementById('theme-picker-modal'); if (modal) modal.style.display = 'none'; };
         window.toggleTheme = window.openThemePicker;
-        const getThemeName = theme => customThemes[theme]?.name || BUILTIN_THEMES.find(item => item.id === theme)?.name || 'مخصص';
+        function getThemeName(theme) {
+            return customThemes[theme]?.name || BUILTIN_THEMES.find(item => item.id === theme)?.name || 'مخصص';
+        }
+        // Initial synchronous apply respecting cached global config + Baghdad occasion schedule
+        syncResolvedTheme({ silent: true });
+        scheduleBaghdadMidnightRollover();
+
+        // ── Owner Global Theme Control Panel ──
+        function renderGlobalThemeModal() {
+            const statusGrid = document.getElementById('gt-status-grid');
+            const manualSelect = document.getElementById('gt-manual-select');
+            const autoBtn = document.getElementById('gt-mode-auto-btn');
+            const list = document.getElementById('gt-occasion-list');
+            if (!statusGrid || !manualSelect || !list) return;
+
+            const summary = getGlobalStatusSummary(globalThemeConfig, customThemes);
+            const activeLabel = getThemeName(summary.globalThemeId);
+            const modeLabel = summary.isManualOverride ? 'تجاوز يدوي عام' : 'تلقائي حسب الجدول';
+            const occLabel = summary.activeOccasion ? summary.activeOccasion.label : 'لا توجد مناسبة اليوم';
+            const nextLabel = summary.nextOccasion
+                ? `${summary.nextOccasion.entry.label} (${summary.nextOccasion.dateLabel})`
+                : 'غير محدد';
+
+            statusGrid.innerHTML = `
+                <div class="gt-status-card"><span class="gt-status-label">الثيم العام النشط</span><span class="gt-status-value is-highlight">${sanitizeHTML(activeLabel)}</span></div>
+                <div class="gt-status-card"><span class="gt-status-label">وضع التشغيل</span><span class="gt-status-value">${sanitizeHTML(modeLabel)}</span></div>
+                <div class="gt-status-card"><span class="gt-status-label">المناسبة الحالية</span><span class="gt-status-value">${sanitizeHTML(occLabel)}</span></div>
+                <div class="gt-status-card"><span class="gt-status-label">المناسبة القادمة</span><span class="gt-status-value">${sanitizeHTML(nextLabel)}</span></div>
+                <div class="gt-status-card"><span class="gt-status-label">تاريخ بغداد الحالي</span><span class="gt-status-value">${sanitizeHTML(summary.baghdadDate.key)}</span></div>
+            `;
+
+            if (autoBtn) autoBtn.classList.toggle('is-active', !summary.isManualOverride);
+
+            manualSelect.replaceChildren();
+            const allThemes = [...BUILTIN_THEMES, ...Object.values(customThemes)];
+            allThemes.forEach(theme => {
+                const opt = document.createElement('option');
+                opt.value = theme.id;
+                const tag = theme.category === 'occasion' ? ' [مناسبة]' : theme.category === 'seasonal' ? ' [موسمي]' : '';
+                opt.textContent = `${theme.name}${tag}`;
+                if (theme.id === (summary.manualThemeId || summary.globalThemeId)) opt.selected = true;
+                manualSelect.appendChild(opt);
+            });
+
+            list.replaceChildren();
+            const schedule = normalizeSchedule(globalThemeConfig.schedule);
+            Object.values(schedule).forEach(entry => {
+                const meta = getThemeMeta(entry.id);
+                const row = document.createElement('div');
+                row.className = 'gt-occasion-row';
+                row.dataset.occasionId = entry.id;
+                const swatchBg = entry.id === 'iraqi'
+                    ? 'linear-gradient(135deg, #ce1126 0%, #f5f5f5 48%, #007a3d 100%)'
+                    : `linear-gradient(135deg, ${meta?.primary || '#86c1b2'}, ${meta?.secondary || '#3d635d'})`;
+                row.innerHTML = `
+                    <div class="gt-occasion-top">
+                        <div class="gt-occasion-meta">
+                            <span class="gt-occasion-swatch" style="background:${swatchBg}"></span>
+                            <div>
+                                <div class="gt-occasion-name">${sanitizeHTML(entry.label)}</div>
+                                <div class="gt-occasion-range">${sanitizeHTML(formatOccasionRange(entry))} · ${entry.type === 'occasion' ? 'أولوية عليا' : 'موسمي'}</div>
+                            </div>
+                        </div>
+                        <div class="gt-occasion-actions">
+                            <label class="gt-toggle"><input type="checkbox" class="gt-occ-enabled" ${entry.enabled ? 'checked' : ''}> مفعّل</label>
+                            <button type="button" class="gt-btn is-sm" onclick="previewThemeLocal('${sanitizeHTML(entry.id)}')"><i class="fas fa-eye"></i> معاينة</button>
+                            <button type="button" class="gt-btn is-sm is-primary" onclick="publishManualGlobalTheme('${sanitizeHTML(entry.id)}')"><i class="fas fa-bullhorn"></i> فرض الآن</button>
+                        </div>
+                    </div>
+                    <div class="gt-date-inputs">
+                        <label>شهر البداية<input type="number" min="1" max="12" class="gt-start-m" value="${entry.startMonth}"></label>
+                        <label>يوم البداية<input type="number" min="1" max="31" class="gt-start-d" value="${entry.startDay}"></label>
+                        <label>شهر النهاية<input type="number" min="1" max="12" class="gt-end-m" value="${entry.endMonth}"></label>
+                        <label>يوم النهاية<input type="number" min="1" max="31" class="gt-end-d" value="${entry.endDay}"></label>
+                    </div>
+                `;
+                list.appendChild(row);
+            });
+        }
+
+        async function writeGlobalThemeConfig(patch) {
+            if (!me || me.user !== 'reza') {
+                showNotification('هذا الإجراء متاح للمالك فقط.');
+                return false;
+            }
+            const token = await ensureValidAdminToken();
+            const next = normalizeGlobalThemeConfig({
+                ...globalThemeConfig,
+                ...patch,
+                updatedAt: Date.now(),
+                updatedBy: me.user
+            });
+            const payload = { ...next, adminToken: token || '' };
+            await set(ref(db, GLOBAL_THEME_DB_PATH), payload);
+            globalThemeConfig = next;
+            writeCachedGlobalThemeConfig(next);
+            previewThemeId = null;
+            document.getElementById('theme-preview-bar')?.classList.remove('is-visible');
+            syncResolvedTheme({ silent: true });
+            renderGlobalThemeModal();
+            return true;
+        }
+
+        window.openGlobalThemeModal = () => {
+            if (!isOwnerSession()) {
+                showNotification('لوحة إدارة الثيم العام مخصصة للمالك فقط.');
+                return;
+            }
+            renderGlobalThemeModal();
+            const modal = document.getElementById('modal-global-theme');
+            if (modal) modal.style.display = 'flex';
+        };
+        window.closeGlobalThemeModal = () => {
+            const modal = document.getElementById('modal-global-theme');
+            if (modal) modal.style.display = 'none';
+        };
+
+        window.previewThemeLocal = (themeId) => {
+            const id = String(themeId || '').trim();
+            if (!id || (!getThemeMeta(id) && !customThemes[id])) return;
+            previewThemeId = id;
+            applyThemeVisualOnly(id);
+            const bar = document.getElementById('theme-preview-bar');
+            const nameEl = document.getElementById('theme-preview-name');
+            if (nameEl) nameEl.textContent = getThemeName(id);
+            if (bar) bar.classList.add('is-visible');
+            closeGlobalThemeModal();
+            showNotification(`معاينة محلية فقط لثيم «${getThemeName(id)}» — لن يراه الزوار حتى تنشره.`);
+        };
+
+        window.cancelThemePreview = () => {
+            previewThemeId = null;
+            document.getElementById('theme-preview-bar')?.classList.remove('is-visible');
+            syncResolvedTheme({ silent: true });
+            showNotification('تم إلغاء المعاينة والعودة للثيم الفعلي.');
+        };
+
+        window.publishPreviewedTheme = async () => {
+            if (!previewThemeId) return;
+            const target = previewThemeId;
+            await window.publishManualGlobalTheme(target);
+        };
+
+        window.publishManualGlobalTheme = async (explicitThemeId) => {
+            const selected = String(explicitThemeId || document.getElementById('gt-manual-select')?.value || '').trim();
+            if (!selected || (!getThemeMeta(selected) && !customThemes[selected])) {
+                showNotification('يرجى اختيار ثيم صالح.');
+                return;
+            }
+            try {
+                const ok = await writeGlobalThemeConfig({ mode: 'manual', manualThemeId: selected });
+                if (ok) showNotification(`✅ تم نشر ثيم «${getThemeName(selected)}» للجميع!`);
+            } catch (error) {
+                console.error('Publish global theme failed:', error);
+                showNotification('❌ تعذّر نشر الثيم العام. تأكد من صلاحيات قاعدة البيانات.');
+            }
+        };
+
+        window.restoreAutoGlobalTheme = async () => {
+            try {
+                const ok = await writeGlobalThemeConfig({ mode: 'auto', manualThemeId: '' });
+                if (ok) showNotification('✅ تمت استعادة الوضع التلقائي للمناسبات.');
+            } catch (error) {
+                console.error('Restore auto theme failed:', error);
+                showNotification('❌ تعذّر استعادة الوضع التلقائي.');
+            }
+        };
+
+        window.saveOccasionSchedule = async () => {
+            const rows = document.querySelectorAll('#gt-occasion-list .gt-occasion-row');
+            const nextSchedule = {};
+            for (const row of rows) {
+                const id = row.dataset.occasionId;
+                const def = DEFAULT_OCCASION_SCHEDULE[id];
+                if (!def) continue;
+                const enabled = Boolean(row.querySelector('.gt-occ-enabled')?.checked);
+                const startMonth = Number(row.querySelector('.gt-start-m')?.value);
+                const startDay = Number(row.querySelector('.gt-start-d')?.value);
+                const endMonth = Number(row.querySelector('.gt-end-m')?.value);
+                const endDay = Number(row.querySelector('.gt-end-d')?.value);
+                if (!isValidMonthDay(startMonth, startDay) || !isValidMonthDay(endMonth, endDay)) {
+                    showNotification(`تاريخ غير صالح في «${def.label}». يرجى المراجعة.`);
+                    return;
+                }
+                nextSchedule[id] = { ...def, enabled, startMonth, startDay, endMonth, endDay };
+            }
+            try {
+                const ok = await writeGlobalThemeConfig({ schedule: nextSchedule });
+                if (ok) showNotification('✅ تم حفظ جدول المناسبات وتحديثه للجميع.');
+            } catch (error) {
+                console.error('Save schedule failed:', error);
+                showNotification('❌ تعذّر حفظ جدول المناسبات.');
+            }
+        };
+
+        window.resetOccasionScheduleDefaults = async () => {
+            try {
+                const ok = await writeGlobalThemeConfig({ schedule: DEFAULT_OCCASION_SCHEDULE });
+                if (ok) showNotification('✅ تمت إعادة التواريخ إلى الإعدادات الافتراضية.');
+            } catch (error) {
+                console.error('Reset schedule failed:', error);
+                showNotification('❌ تعذّر إعادة التواريخ الافتراضية.');
+            }
+        };
 
         function showNotification(text) {
             const notif = document.getElementById('notification');
@@ -1510,7 +1905,7 @@ ${source}`;
                         bio: 'لا يوجد بايو',
                         avatar: avatar || getDefaultAvatarUrl(uid),
                         isOwner: uid === 'reza',
-                        theme: currentTheme,
+                        theme: personalThemeId || 'calm',
                         joinedAt: Date.now(),
                         isOnline: true
                     };
@@ -1523,15 +1918,16 @@ ${source}`;
                 setCookie('reza_pass', hashedPass);
                 
                 // تحديث الحالة اختياري؛ رفضه بسبب قواعد Firebase لا يلغي جلسة دخول صحيحة.
-                void update(ref(db, 'users/' + uid), { theme: currentTheme, isOnline: true, lastSeen: serverTimestamp() }).catch(error => console.warn('Presence update skipped:', error?.message || error));
+                void update(ref(db, 'users/' + uid), { isOnline: true, lastSeen: serverTimestamp() }).catch(error => console.warn('Presence update skipped:', error?.message || error));
                 void onDisconnect(ref(db, `users/${uid}/isOnline`)).set(false).catch(error => console.warn('onDisconnect warning:', error?.message || error));
                 void onDisconnect(ref(db, `users/${uid}/lastSeen`)).set(serverTimestamp()).catch(error => console.warn('onDisconnect warning:', error?.message || error));
                 
-                // تطبيق الثيم
-                if (me.theme) { 
-                    currentTheme = me.theme; 
-                    document.body.setAttribute('data-theme', currentTheme); 
+                // تطبيق الثيم مع احترام أولوية الثيم العام والمناسبات
+                if (me.theme) {
+                    personalThemeId = me.theme;
+                    try { localStorage.setItem(PERSONAL_THEME_KEY, me.theme); } catch {}
                 }
+                syncResolvedTheme({ silent: true });
                 
                 // تحديث واجهة المستخدم
                 document.getElementById('header-avatar').src = me.avatar;
@@ -1624,8 +2020,11 @@ ${source}`;
                             me = userData;
                             me.user = me.user || savedUser;
                             me.password = savedPass;
-                            currentTheme = me.theme || 'ocean';
-                            document.body.setAttribute('data-theme', currentTheme);
+                            if (me.theme) {
+                                personalThemeId = me.theme;
+                                try { localStorage.setItem(PERSONAL_THEME_KEY, me.theme); } catch {}
+                            }
+                            syncResolvedTheme({ silent: true });
                             // Restore the verified session before non-essential presence writes.
                             setCookie('reza_user', savedUser);
                             setCookie('reza_pass', savedPass);

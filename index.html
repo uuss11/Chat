@@ -19,9 +19,57 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800&family=Tajawal:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css?v=51">
+    <link rel="stylesheet" href="themes.css?v=1">
 </head>
 <body data-theme="calm">
+    <script>
+        /* Zero-flash synchronous theme init using cached global config + Asia/Baghdad schedule */
+        (function () {
+            try {
+                var valid = ['calm','light','ocean','purple','sunset','emerald','rose','gold','midnight','cherry','arctic','lavender','neon','coffee','valentine','iraqi','halloween','christmas','newyear','autumn'];
+                var defSched = {
+                    valentine: { type:'occasion', enabled:true, startMonth:2, startDay:14, endMonth:2, endDay:14 },
+                    iraqi: { type:'occasion', enabled:true, startMonth:10, startDay:3, endMonth:10, endDay:3 },
+                    halloween: { type:'occasion', enabled:true, startMonth:10, startDay:31, endMonth:10, endDay:31 },
+                    christmas: { type:'occasion', enabled:true, startMonth:12, startDay:24, endMonth:12, endDay:26 },
+                    newyear: { type:'occasion', enabled:true, startMonth:12, startDay:31, endMonth:1, endDay:2 },
+                    autumn: { type:'seasonal', enabled:true, startMonth:9, startDay:22, endMonth:12, endDay:20 }
+                };
+                var rawCfg = null;
+                try { rawCfg = JSON.parse(localStorage.getItem('reza_global_theme_config_v1') || 'null'); } catch (e) {}
+                var cfg = rawCfg && typeof rawCfg === 'object' ? rawCfg : { mode:'auto', manualThemeId:'', schedule:defSched };
+                var chosen = '';
+                if (cfg.mode === 'manual' && cfg.manualThemeId && valid.indexOf(cfg.manualThemeId) >= 0) {
+                    chosen = cfg.manualThemeId;
+                } else {
+                    var now = new Date();
+                    var parts = new Intl.DateTimeFormat('en-CA', { timeZone:'Asia/Baghdad', month:'2-digit', day:'2-digit' }).formatToParts(now);
+                    var mm = Number((parts.find(function (p) { return p.type === 'month'; }) || {}).value);
+                    var dd = Number((parts.find(function (p) { return p.type === 'day'; }) || {}).value);
+                    var mmdd = mm * 100 + dd;
+                    var sched = cfg.schedule && typeof cfg.schedule === 'object' ? cfg.schedule : defSched;
+                    var occMatch = '', seasMatch = '';
+                    Object.keys(defSched).forEach(function (id) {
+                        var e = Object.assign({}, defSched[id], sched[id] || {});
+                        if (e.enabled === false) return;
+                        var s = Number(e.startMonth) * 100 + Number(e.startDay);
+                        var en = Number(e.endMonth) * 100 + Number(e.endDay);
+                        var hit = s <= en ? (mmdd >= s && mmdd <= en) : (mmdd >= s || mmdd <= en);
+                        if (hit) { if (e.type === 'occasion' && !occMatch) occMatch = id; if (e.type === 'seasonal' && !seasMatch) seasMatch = id; }
+                    });
+                    chosen = occMatch || seasMatch || '';
+                }
+                if (!chosen) {
+                    var saved = '';
+                    try { saved = localStorage.getItem('chat-theme') || ''; } catch (e) {}
+                    chosen = valid.indexOf(saved) >= 0 ? saved : 'calm';
+                }
+                document.body.setAttribute('data-theme', chosen);
+            } catch (e) {}
+        })();
+    </script>
     <div class="bg-container"></div>
+    <div class="occasion-atmosphere" id="occasion-atmosphere" aria-hidden="true"></div>
     <div class="orb orb-1"></div>
     <div class="orb orb-2"></div>
     <div class="orb orb-3"></div>
@@ -53,15 +101,23 @@
 
     <div id="auth-screen">
         <div class="auth-box glass-card">
-            <div class="auth-logo"><i class="fas fa-crown"></i></div>
-            <h1 class="auth-title">REZA CHAT</h1>
-            <p class="auth-subtitle">دردشتك، أصدقاؤك، وNAZ بمكان واحد</p>
+            <div class="auth-occasion-pill" id="auth-occasion-pill" aria-live="polite">
+                <i class="fas fa-sparkles" id="auth-occasion-icon"></i>
+                <span id="auth-occasion-text"></span>
+            </div>
+
+            <div class="auth-brand-row">
+                <div class="auth-logo"><i class="fas fa-crown"></i></div>
+                <h1 class="auth-title">REZA CHAT</h1>
+                <p class="auth-subtitle">منصّة محادثة هادئة ومتطورة تجمعك بأصدقائك وأدوات NAZ</p>
+            </div>
+
             <div class="auth-feature-strip" aria-label="مميزات REZA CHAT">
                 <span><i class="fas fa-bolt"></i> دردشة فورية</span>
                 <span><i class="fas fa-wand-magic-sparkles"></i> أدوات NAZ</span>
-                <span><i class="fas fa-palette"></i> ثيمات هادئة</span>
+                <span><i class="fas fa-palette"></i> ٢٠ ثيم احترافي</span>
             </div>
-            
+
             <div class="error-box" id="error-box">
                 <i class="fas fa-exclamation-triangle"></i>
                 <span id="error-text"></span>
@@ -73,67 +129,97 @@
                 2. أنشئ مشروع جديد أو استخدم مشروع موجود<br>
                 3. فعّل <code>Realtime Database</code> واضبط قواعد الوصول قبل استقبال المستخدمين
             </div>
-            
-            <div class="input-group">
-                <i class="input-icon fas fa-id-card"></i>
-                <input type="text" id="user-id" class="glass-input" placeholder="معرف المستخدم (ID) *" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
-            </div>
-            
-            <div class="input-group">
-                <i class="input-icon fas fa-lock"></i>
-                <input type="password" id="user-pass" class="glass-input" placeholder="كلمة المرور *" maxlength="128" autocomplete="current-password">
-            </div>
-            
-            <div class="input-group">
-                <i class="input-icon fas fa-user"></i>
-                <input type="text" id="user-display" class="glass-input" placeholder="الاسم المستعار (اختياري)" maxlength="40" autocomplete="nickname">
+
+            <div class="auth-form-grid">
+                <div class="auth-field">
+                    <label class="auth-field-label" for="user-id"><span>معرّف المستخدم (ID)</span><span class="opt">مطلوب</span></label>
+                    <div class="input-group">
+                        <i class="input-icon fas fa-id-card"></i>
+                        <input type="text" id="user-id" class="glass-input" placeholder="مثال: ali_99" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
+                    </div>
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-field-label" for="user-pass"><span>كلمة المرور</span><span class="opt">مطلوب</span></label>
+                    <div class="input-group">
+                        <i class="input-icon fas fa-lock"></i>
+                        <input type="password" id="user-pass" class="glass-input" placeholder="أدخل كلمة المرور" maxlength="128" autocomplete="current-password">
+                    </div>
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-field-label" for="user-display"><span>الاسم المستعار</span><span class="opt">اختياري</span></label>
+                    <div class="input-group">
+                        <i class="input-icon fas fa-user"></i>
+                        <input type="text" id="user-display" class="glass-input" placeholder="كيف تحب أن يظهر اسمك؟" maxlength="40" autocomplete="nickname">
+                    </div>
+                </div>
             </div>
 
             <div class="avatar-section">
-                <span class="avatar-label">📸 صورة الملف الشخصي</span>
-                <div class="avatar-preview-container">
-                    <img id="avatar-preview" class="avatar-preview" style="display: none;" alt="Avatar">
-                    <div id="avatar-placeholder" class="avatar-placeholder"><i class="fas fa-camera"></i></div>
+                <div class="auth-avatar-top">
+                    <div class="avatar-preview-container">
+                        <img id="avatar-preview" class="avatar-preview" style="display: none;" alt="Avatar">
+                        <div id="avatar-placeholder" class="avatar-placeholder"><i class="fas fa-camera"></i></div>
+                    </div>
+                    <div class="auth-avatar-copy">
+                        <span class="avatar-label">صورة الملف الشخصي</span>
+                        <p class="avatar-hint"><i class="fas fa-info-circle"></i> ارفع صورتك على catbox.moe ثم الصق الرابط</p>
+                    </div>
                 </div>
                 <div class="avatar-link-row">
                     <div class="input-group" style="flex: 1; margin-bottom: 0;">
                         <i class="input-icon fas fa-link"></i>
-                        <input type="text" id="user-avatar" class="glass-input" placeholder="رابط الصورة من Catbox" style="font-size: 0.8rem;">
+                        <input type="text" id="user-avatar" class="glass-input" placeholder="رابط الصورة من Catbox" style="font-size: 0.82rem;">
                     </div>
-                    <a href="https://catbox.moe/#" target="_blank" class="catbox-link">
+                    <a href="https://catbox.moe/#" target="_blank" rel="noopener noreferrer" class="catbox-link">
                         <i class="fas fa-external-link-alt"></i> استخرج الرابط
                     </a>
                 </div>
-                <p class="avatar-hint"><i class="fas fa-info-circle"></i> ارفع صورتك على catbox.moe ثم انسخ الرابط</p>
             </div>
 
             <div class="theme-selector">
-                <span class="theme-label">🎨 اختر الثيم</span>
+                <div class="auth-theme-head">
+                    <span class="theme-label"><i class="fas fa-palette"></i> الثيم والمظهر</span>
+                    <button type="button" class="auth-theme-all-btn" onclick="openThemePicker()">عرض كل الثيمات</button>
+                </div>
                 <div class="theme-options">
-                    <div class="theme-option active" data-theme="calm" data-name="هادئ" title="ثيم هادئ" role="button" tabindex="0" aria-label="اختيار الثيم الهادئ"></div>
-                    <div class="theme-option" data-theme="light" data-name="فاتح" title="ثيم فاتح" role="button" tabindex="0" aria-label="اختيار الثيم الفاتح"></div>
-                    <div class="theme-option" data-theme="ocean" data-name="أوشن" title="Ocean Blue" role="button" tabindex="0" aria-label="اختيار ثيم أوشن"></div>
-                    <div class="theme-option" data-theme="purple" data-name="بنفسجي" title="Royal Purple"></div>
-                    <div class="theme-option" data-theme="sunset" data-name="غروب" title="Sunset Glow"></div>
-                    <div class="theme-option" data-theme="emerald" data-name="زمرد" title="Emerald City"></div>
-                    <div class="theme-option" data-theme="rose" data-name="وردي" title="Rose Garden"></div>
-                    <div class="theme-option" data-theme="gold" data-name="ذهبي" title="Golden Hour"></div>
-                    <div class="theme-option" data-theme="midnight" data-name="منتصف الليل" title="Midnight"></div>
-                    <div class="theme-option" data-theme="cherry" data-name="كرزي" title="Cherry"></div>
-                    <div class="theme-option" data-theme="arctic" data-name="جليدي" title="Arctic"></div>
-                    <div class="theme-option" data-theme="lavender" data-name="لافندر" title="Lavender"></div>
-                    <div class="theme-option" data-theme="neon" data-name="نيون" title="Neon"></div>
-                    <div class="theme-option" data-theme="coffee" data-name="قهوة" title="Coffee"></div>
+                    <div class="theme-option active" data-theme="calm" data-name="هادئ" title="هادئ" role="button" tabindex="0" aria-label="اختيار الثيم الهادئ"></div>
+                    <div class="theme-option" data-theme="light" data-name="فاتح" title="فاتح" role="button" tabindex="0" aria-label="اختيار الثيم الفاتح"></div>
+                    <div class="theme-option" data-theme="ocean" data-name="أوشن" title="أوشن" role="button" tabindex="0" aria-label="اختيار ثيم أوشن"></div>
+                    <div class="theme-option" data-theme="purple" data-name="بنفسجي" title="بنفسجي"></div>
+                    <div class="theme-option" data-theme="sunset" data-name="غروب" title="غروب"></div>
+                    <div class="theme-option" data-theme="emerald" data-name="زمرد" title="زمرد"></div>
+                    <div class="theme-option" data-theme="rose" data-name="وردي" title="وردي"></div>
+                    <div class="theme-option" data-theme="gold" data-name="ذهبي" title="ذهبي"></div>
+                    <div class="theme-option" data-theme="midnight" data-name="منتصف الليل" title="منتصف الليل"></div>
+                    <div class="theme-option" data-theme="cherry" data-name="كرزي" title="كرزي"></div>
+                    <div class="theme-option" data-theme="arctic" data-name="جليدي" title="جليدي"></div>
+                    <div class="theme-option" data-theme="lavender" data-name="لافندر" title="لافندر"></div>
+                    <div class="theme-option" data-theme="neon" data-name="نيون" title="نيون"></div>
+                    <div class="theme-option" data-theme="coffee" data-name="قهوة" title="قهوة"></div>
+                    <div class="theme-option" data-theme="valentine" data-name="عيد الحب" title="عيد الحب"></div>
+                    <div class="theme-option" data-theme="iraqi" data-name="العراق" title="اليوم الوطني العراقي"></div>
+                    <div class="theme-option" data-theme="halloween" data-name="هالوين" title="هالوين"></div>
+                    <div class="theme-option" data-theme="christmas" data-name="الميلاد" title="عيد الميلاد"></div>
+                    <div class="theme-option" data-theme="newyear" data-name="رأس السنة" title="رأس السنة"></div>
+                    <div class="theme-option" data-theme="autumn" data-name="الخريف" title="الخريف"></div>
                 </div>
             </div>
-            
-            <button class="glass-btn" id="login-btn" onclick="attemptLogin()" style="width: 100%; margin-top: 10px;">
+
+            <button class="glass-btn auth-submit-btn" id="login-btn" onclick="attemptLogin()">
                 <i class="fas fa-sign-in-alt"></i> دخول / تسجيل
             </button>
+            <p class="auth-footer-note"><i class="fas fa-shield-halved"></i> دخول فوري وحسابات محمية · الثيم يتكيف تلقائياً مع المناسبات</p>
         </div>
     </div>
 
     <div class="app-container" id="app-container">
+        <div class="global-theme-banner" id="global-theme-banner" aria-live="polite">
+            <i class="fas fa-sparkles" id="global-theme-banner-icon"></i>
+            <span id="global-theme-banner-text"></span>
+            <span class="banner-pill" id="global-theme-banner-pill"></span>
+        </div>
         <!-- الرسالة المثبتة -->
         <div id="pinned-message-display" style="display: none;"></div>
 
@@ -163,6 +249,7 @@
                 <button class="more-menu-item" role="menuitem" onclick="openMyProfile(); closeMoreMenu()"><i class="fas fa-user-circle"></i><span>ملفي الشخصي</span></button>
                 <button class="more-menu-item" role="menuitem" onclick="showStats(); closeMoreMenu()"><i class="fas fa-chart-bar"></i><span>إحصائيات الدردشة</span></button>
                 <button class="more-menu-item" role="menuitem" onclick="showBannedList(); closeMoreMenu()"><i class="fas fa-user-slash"></i><span>قائمة المحظورين</span></button>
+                <button class="more-menu-item admin-only" role="menuitem" style="display:none" onclick="openGlobalThemeModal(); closeMoreMenu()"><i class="fas fa-sliders"></i><span>إدارة الثيم العام</span></button>
                 <button class="more-menu-item admin-only" role="menuitem" style="display:none" onclick="openAiConfig(); closeMoreMenu()"><i class="fas fa-robot"></i><span>إعدادات الذكاء الاصطناعي</span></button>
                 <button class="more-menu-item logout-item" role="menuitem" onclick="logout()"><i class="fas fa-sign-out-alt"></i><span>تسجيل الخروج</span></button>
             </div>
@@ -398,13 +485,67 @@
     <div id="theme-picker-modal" class="modal theme-picker-modal" onclick="if(event.target === this) closeThemePicker()">
         <div class="modal-content glass-card" onclick="event.stopPropagation()">
             <button class="modal-close" type="button" onclick="closeThemePicker()" aria-label="إغلاق"><i class="fas fa-times"></i></button>
-            <h2 class="modal-title"><i class="fas fa-palette"></i> اختر ثيمك</h2>
-            <p class="theme-picker-hint">اختار المظهر اللي يريحك؛ الثيمات الجديدة تظهر هنا بعد اعتمادها.</p>
-            <div id="theme-picker-list" class="theme-picker-list"></div>
+            <h2 class="modal-title"><i class="fas fa-palette"></i> مكتبة ثيمات REZA</h2>
+            <p class="theme-picker-hint">اختار المظهر الشخصي اللي يريحك — وتُحفظ تفضيلاتك تلقائياً حتى أثناء المناسبات.</p>
+            <div class="theme-picker-status-card" id="theme-picker-status" hidden></div>
+            <div id="theme-picker-list" class="theme-picker-sections"></div>
         </div>
     </div>
 
+    <!-- نافذة إدارة الثيم العام والمناسبات (للمالك فقط) -->
+    <div id="modal-global-theme" class="modal global-theme-modal" onclick="if(event.target === this) closeGlobalThemeModal()">
+        <div class="modal-content glass-card" onclick="event.stopPropagation()">
+            <button class="modal-close" type="button" onclick="closeGlobalThemeModal()" aria-label="إغلاق"><i class="fas fa-times"></i></button>
+            <h2 class="modal-title"><i class="fas fa-sliders"></i> إدارة الثيم العام والمناسبات</h2>
+            <p class="theme-picker-hint">تحكم بالثيم الظاهر لجميع الزوار وشاشة الدخول مع مزامنة فورية (التوقيت: بغداد Asia/Baghdad).</p>
+
+            <div class="gt-status-grid" id="gt-status-grid"></div>
+
+            <div class="gt-section">
+                <div class="gt-section-head">
+                    <span class="gt-section-title"><i class="fas fa-wand-magic-sparkles"></i> وضع التشغيل العالمي</span>
+                </div>
+                <div class="gt-mode-row">
+                    <button type="button" class="gt-btn" id="gt-mode-auto-btn" onclick="restoreAutoGlobalTheme()">
+                        <i class="fas fa-calendar-check"></i> استعادة الوضع التلقائي
+                    </button>
+                    <button type="button" class="gt-btn" onclick="previewThemeLocal(document.getElementById('gt-manual-select').value)">
+                        <i class="fas fa-eye"></i> معاينة فقط (بدون نشر)
+                    </button>
+                </div>
+                <div class="gt-manual-row">
+                    <select id="gt-manual-select" aria-label="اختر ثيماً للنشر العام"></select>
+                    <button type="button" class="gt-btn is-primary" onclick="publishManualGlobalTheme()">
+                        <i class="fas fa-bullhorn"></i> نشر للجميع
+                    </button>
+                </div>
+            </div>
+
+            <div class="gt-section">
+                <div class="gt-section-head">
+                    <span class="gt-section-title"><i class="fas fa-calendar-days"></i> جدول المناسبات والمواسم</span>
+                    <div class="gt-mode-row">
+                        <button type="button" class="gt-btn is-sm" onclick="resetOccasionScheduleDefaults()">
+                            <i class="fas fa-rotate-left"></i> التواريخ الافتراضية
+                        </button>
+                        <button type="button" class="gt-btn is-sm is-primary" onclick="saveOccasionSchedule()">
+                            <i class="fas fa-save"></i> حفظ الجدول
+                        </button>
+                    </div>
+                </div>
+                <div class="gt-occasion-list" id="gt-occasion-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- شريط المعاينة المؤقتة للمالك -->
+    <div class="theme-preview-bar" id="theme-preview-bar" role="status" aria-live="polite">
+        <span><i class="fas fa-eye"></i> معاينة مؤقتة: <strong id="theme-preview-name"></strong></span>
+        <button type="button" class="preview-publish-btn" onclick="publishPreviewedTheme()">نشر للجميع</button>
+        <button type="button" onclick="cancelThemePreview()">إلغاء المعاينة</button>
+    </div>
+
     <script src="cloud-config.js?v=34"></script>
-    <script type="module" src="script.js?v=84"></script>
+    <script type="module" src="script.js?v=85"></script>
 </body>
 </html>

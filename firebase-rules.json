@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "settings": {
+      "globalTheme": {
+        ".read": true,
+        ".write": "auth != null ? auth.uid == 'reza' : (data.parent().parent().child('_adminAuth/ownerUid').val() == 'reza' && newData.child('adminToken').val() == data.parent().parent().child('_adminAuth/token').val() && now - data.parent().parent().child('_adminAuth/timestamp').val() < 3600000)",
+        ".validate": "newData.hasChildren(['mode', 'updatedAt']) && (newData.child('mode').val() == 'auto' || newData.child('mode').val() == 'manual')"
+      }
+    },
+    "themes": {
+      ".read": true,
+      ".write": "auth != null ? auth.uid == 'reza' : (data.parent().child('_adminAuth/ownerUid').val() == 'reza')"
+    }
+  }
+}

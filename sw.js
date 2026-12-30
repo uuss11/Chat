@@ -1,9 +1,11 @@
-const CACHE_NAME = 'reza-chat-shell-v19';
+const CACHE_NAME = 'reza-chat-shell-v20';
 const SHELL = [
   './',
   './index.html',
   './style.css?v=51',
-  './script.js?v=84',
+  './themes.css?v=1',
+  './theme-engine.js?v=1',
+  './script.js?v=85',
   './naz-tools.js?v=43',
   './manifest.webmanifest',
   './pwa-icon.svg',
@@ -35,7 +37,7 @@ self.addEventListener('fetch', event => {
     }).catch(async () => (await caches.match(request)) || (await caches.match('./index.html'))));
     return;
   }
-  if (!/\/(?:style\.css|script\.js|naz-tools\.js|manifest\.webmanifest|pwa-icon\.svg)$/.test(url.pathname)) return;
+  if (!/\/(?:style\.css|themes\.css|theme-engine\.js|script\.js|naz-tools\.js|manifest\.webmanifest|pwa-icon\.svg)$/.test(url.pathname)) return;
   event.respondWith(caches.match(request).then(cached => {
     const network = fetch(request).then(response => {
       if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
